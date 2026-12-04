@@ -1,13 +1,14 @@
 # deflate-rs
 
-DEFLATE (RFC 1951) and zlib (RFC 1950) decoding, TIFF predictor 2 and RGBA expand, in Rust.
-A port of [dobbo-ca/deflate-go](https://github.com/dobbo-ca/deflate-go) (vendored in `tests/parity/go/upstream`). For every
+DEFLATE (RFC 1951) and zlib (RFC 1950) decoding and encoding, TIFF predictor 2 and RGBA expand, in Rust.
+The decoder is a port of [dobbo-ca/deflate-go](https://github.com/dobbo-ca/deflate-go) (vendored in `tests/parity/go/upstream`). For every
 input the output bytes of a decode that succeeds, and the error of one that fails, equal Go 1.27
-`compress/flate` and `compress/zlib`. Decode only. Pure Rust, std only; `unsafe` only in the
-kernel modules.
+`compress/flate` and `compress/zlib`. The encoder is a port of the same Go packages (go1.27.4): the
+same input at the same level gives the same compressed bytes as Go (levels -2 to 9, however the
+input is split into writes). Pure Rust, std only; `unsafe` only in the kernel modules.
 
 ```toml
-deflate = { git = "https://github.com/dobbo-ca/deflate-rs", tag = "v0.1.0" }
+deflate = { git = "https://github.com/dobbo-ca/deflate-rs", tag = "v0.2.0" }
 ```
 
 ## Quick start
@@ -37,6 +38,27 @@ let mut r = deflate::zlib::Reader::with_dict(std::io::BufReader::new(file), dict
 let buf = r.into_buffer();
 let mut r2 = deflate::zlib::Reader::with_buffer(std::io::BufReader::new(file2), buf, &limits, &cancel)?;
 ```
+
+## Encoding
+
+```rust
+use std::io::Write;
+
+// One shot, at a Go level: -2 (Huffman only), 0 (stored), 1 (best speed) to 9 (best compression);
+// -1 is 6. The bytes are Go's.
+let z = deflate::zlib::encode(tile, 6)?;
+let raw = deflate::encode(tile, 6)?;
+
+// Streaming: a `Write` over any `Write`. The output does not depend on how the input is split into
+// writes. `flush` is Go's `Flush` (a sync marker); `finish` ends the stream and returns the inner writer.
+let mut w = deflate::zlib::Writer::new(std::fs::File::create(path)?, 6)?;
+w.write_all(part1)?;
+w.write_all(part2)?;
+let file = w.finish()?;
+```
+
+The encoder has no `Limits` and no cancel flag. No preset dictionary and no gzip framing (the crate
+has no crc32). See [docs/go-differences.md](docs/go-differences.md) and [docs/parity.md](docs/parity.md).
 
 ## Resource limits
 

@@ -25,6 +25,14 @@ error once there is one, else `Ok(0)`, as Go's `Read(nil)`; Go also runs a decod
 `Read(nil)` that has no pending data (so it can return a new error or finish the stream), and this
 crate does not.
 
+## The encoder
+
+Ported from Go `compress/flate` and `compress/zlib` (go1.27.4), levels -2 to 9, byte for byte. Not
+the same: `Writer::new` returns `Error::InvalidLevel` for a bad level (Go: an error from
+`NewWriter`); there is no `Limits` and no cancel flag; `Write::flush` is Go's `Flush` (a sync
+flush, so a reader can decode what was written so far). Not ported: preset dictionaries
+(`NewWriterDict`, `Reset`) and gzip (the crate has no crc32).
+
 ## Not ported
 
 Left scalar, though Go has asm for them: the predictor kernels (undo horizontal, RGBA expand).

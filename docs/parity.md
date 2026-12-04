@@ -150,6 +150,17 @@ A predictor input is `[op][spp][flag][w u32 LE][h u32 LE][src]`. `op` 0 is `undo
 (Go has no limits); they would print as `other:<message>` and show up as a diff.
 
 
+## The encoder
+
+The `encode-parity` job (stage `encode-parity` of `.github/ci/Dockerfile`) runs on every pull
+request. The Go oracle (`tests/parity/go/oracle/encode.go`, flags `-egen` and `-enc`) generates the
+inputs: 7 kinds of data (text, one byte, random, runs, a period, an image, blocks of the others) at
+24 sizes, and 1 MiB + 13 bytes for text, random and mixed. It encodes each at levels -2 to 9 as raw
+DEFLATE (`flate`: one write; `flate-c`: writes of 1000 bytes; `flate-s`: a sync flush after a third
+of the input) and as zlib (`zlib`, `zlib-s`). `examples/encode_oracle.rs` does the same with this crate, and both
+write a manifest line `<name>.<op>-l<level> out <len> <fnv>`; `compare.sh` requires the manifests
+to be equal and to have at least 9000 lines. Amd64 only (the float32 estimate assumes no FMA).
+
 ## How parity is checked, and what tests/ covers
 
 

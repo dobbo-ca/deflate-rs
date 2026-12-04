@@ -4,7 +4,9 @@ src/fast.rs (the tables) and src/fast/kernel.rs and src/fast/avx2.rs (the loop) 
 loop and tables of deflate-go's internal/inflate (fast_generic.go, tables.go), which is Apache-2.0 (see LICENSE).
 
 src/inflate.rs and src/huffman.rs port compress/flate (inflate.go) and src/adler32/scalar.rs ports
-hash/adler32 from the Go standard library, which carries this licence:
+hash/adler32 from the Go standard library, and src/encoder/ and the Writer in src/zlib.rs port
+compress/flate (deflate.go, deflatefast.go, huffman_bit_writer.go, huffman_code.go, token.go,
+level1.go to level6.go and the related files) and compress/zlib (writer.go), which carry this licence:
 
 Copyright 2009 The Go Authors.
 

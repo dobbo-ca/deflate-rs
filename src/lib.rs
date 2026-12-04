@@ -1,4 +1,10 @@
-//! DEFLATE (RFC 1951) and zlib (RFC 1950) decoding, plus TIFF predictor 2 and RGBA expand.
+//! DEFLATE (RFC 1951) and zlib (RFC 1950) decoding and encoding, plus TIFF predictor 2 and RGBA
+//! expand.
+//!
+//! The encoder is a port of Go 1.27 `compress/flate` and `compress/zlib`: [`encode`],
+//! [`zlib::encode`] and the streaming [`Writer`] and [`zlib::Writer`] give the same bytes as Go at
+//! the same level (-2 to 9). It takes no [`Limits`] and no cancel flag: it allocates a fixed working
+//! memory of about 1 MiB, and its output is at most its input plus a few bytes per 64 KiB.
 //!
 //! The output of a decode that succeeds, and the error of one that fails, equal Go 1.27
 //! `compress/flate` and `compress/zlib` for every input. As in Go, a failed decode has output
@@ -69,6 +75,7 @@
 /// The checksum kernel, public only so tests and the fuzz target reach it; it is not API.
 #[doc(hidden)]
 pub mod adler32;
+mod encoder;
 mod error;
 mod fast;
 mod header;
@@ -80,6 +87,9 @@ pub mod predictor;
 mod reader;
 pub mod zlib;
 
+pub use encoder::{
+    BEST_COMPRESSION, BEST_SPEED, DEFAULT_COMPRESSION, HUFFMAN_ONLY, NO_COMPRESSION, Writer, encode,
+};
 pub use error::Error;
 pub use inflate::{
     Decoder, decode, decode_into, decode_limit, decode_limit_into, decode_parallel_into,
