@@ -263,11 +263,9 @@ fn bit_counts(bit_count: &mut [i32; 17], list: &mut [LiteralNode], max_bits: i32
     }
 
     let counts = &leaf_counts[max_bits];
-    let mut bits = 1;
-    for level in (1..=max_bits).rev() {
+    for (bits, level) in (1usize..).zip((1..=max_bits).rev()) {
         // The number of literals requiring at least `bits` bits to encode.
         bit_count[bits] = counts[level] - counts[level - 1];
-        bits += 1;
     }
     max_bits
 }
