@@ -1,10 +1,10 @@
 [package]
 name = "deflate"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99"
 license = "Apache-2.0"
-description = "DEFLATE (RFC 1951) and zlib (RFC 1950) decoding, TIFF predictor 2 and RGBA expand. Rust port of github.com/dobbo-ca/deflate-go."
+description = "DEFLATE (RFC 1951) and zlib (RFC 1950) decoding and encoding, TIFF predictor 2 and RGBA expand. Rust port of github.com/dobbo-ca/deflate-go (decoder) and of Go compress/flate and compress/zlib (encoder)."
 publish = false
 
 [dependencies]

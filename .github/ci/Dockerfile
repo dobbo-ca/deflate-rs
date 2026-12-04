@@ -105,6 +105,30 @@ RUN --mount=type=cache,id=deflate-registry,target=/usr/local/cargo/registry --mo
     && sh tests/parity/compare.sh /go-res/sub-manifest.txt /tmp/arm-scalar.txt 10000 \
     && rm -rf /tmp/sub /tmp/arm.txt /tmp/arm-scalar.txt
 
+# The encoder against Go (ci.yml `encode-parity`): the Go oracle writes raw inputs (`-egen`: seven
+# kinds of data, sizes around the window and block limits) and compresses each with compress/flate
+# and compress/zlib at levels -2..9, in one write, in writes of 1000 bytes and with a flush (`-enc`:
+# docs/parity.md, "The encoder"); the Rust example `encode_oracle` does the same with this crate; the
+# manifests (the length and FNV-1a 64 of every compressed output) must be equal.
+FROM go-oracle AS go-enc
+RUN /out/oracle -egen /einputs \
+    && ls /einputs | wc -l && du -sh /einputs \
+    && mkdir /enc-res \
+    && /out/oracle -enc /einputs /enc-res/manifest.txt \
+    && tar -cf /enc-res/inputs.tar -C /einputs . \
+    && wc -l /enc-res/manifest.txt && du -sh /enc-res \
+    && rm -rf /einputs
+
+# /enc-res is a bind mount, as /go-res of the parity stage.
+FROM src AS encode-parity
+RUN --mount=type=cache,id=deflate-registry,target=/usr/local/cargo/registry --mount=type=cache,id=deflate-target,target=/src/target \
+    --mount=type=bind,from=go-enc,source=/enc-res,target=/enc-res,rw \
+    mkdir /tmp/ein && tar -xf /enc-res/inputs.tar -C /tmp/ein \
+    && echo "$(ls /tmp/ein | wc -l) inputs" \
+    && cargo run --locked --release --example encode_oracle -- /tmp/ein /tmp/rust-enc.txt \
+    && sh tests/parity/compare.sh /enc-res/manifest.txt /tmp/rust-enc.txt 9000 \
+    && rm -rf /tmp/ein /tmp/rust-enc.txt
+
 # Fuzzing (fuzz.yml): nightly and cargo-fuzz, with the targets built into the image. The
 # workflow runs it with `docker run`, so a BuildKit cache hit cannot skip the fuzzing.
 FROM toolchain AS fuzz-tools

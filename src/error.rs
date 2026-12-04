@@ -29,6 +29,8 @@ pub enum Error {
     /// predictor: a slice is too short, `spp` or `bytes_per_sample` is not supported, or a size
     /// overflows. Go panics.
     InvalidArgument,
+    /// An encoder level other than -2 to 9. Go: `fmt.Errorf("flate: invalid compression level")`.
+    InvalidLevel,
 }
 
 impl Error {
@@ -56,6 +58,9 @@ impl fmt::Display for Error {
             Self::OutOfMemory => f.write_str("deflate: out of memory"),
             Self::Cancelled => f.write_str("deflate: cancelled"),
             Self::InvalidArgument => f.write_str("predictor: invalid argument"),
+            Self::InvalidLevel => {
+                f.write_str("flate: invalid compression level: want a value in range [-2, 9]")
+            }
         }
     }
 }

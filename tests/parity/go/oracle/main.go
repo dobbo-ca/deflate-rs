@@ -6,6 +6,8 @@
 //	oracle -qgen <tiles> <fixtures> <out> <slide>...   the real-file inputs (quality.go)
 //	oracle -qdecode <in> <out>        decode the real-file inputs to PGM/PPM
 //	oracle -qlarge <fixtures> <file>  the bench's 64 MiB stream
+//	oracle -egen <dir>                write the raw inputs of the encoder check (encode.go)
+//	oracle -enc <inputs> <manifest>   compress every input at every level (encode.go)
 //
 // Decode mode writes one manifest file, with a line per input (in byte order of the names) and
 // operation: "<name>.<op> out <len> <fnv64a-hex>" (the output bytes), or "<name>.<op> err <class>"
@@ -63,6 +65,8 @@ func main() {
 	qg := flag.Bool("qgen", false, "real-file inputs: -qgen <tiles> <fixtures> <out> <slide>...")
 	qd := flag.Bool("qdecode", false, "real-file decode: -qdecode <in> <out>")
 	ql := flag.Bool("qlarge", false, "the bench's large stream: -qlarge <fixtures> <out-file>")
+	eg := flag.Bool("egen", false, "write the encoder inputs: -egen <dir>")
+	en := flag.Bool("enc", false, "compress the encoder inputs: -enc <inputs> <manifest>")
 	flag.Parse()
 	a := flag.Args()
 	switch {
@@ -76,7 +80,11 @@ func main() {
 		check(benchDir(a[0], *bench))
 	case *gen && len(a) == 2:
 		check(generate(a[0], a[1]))
-	case !*gen && !*qg && !*qd && !*ql && *bench == 0 && len(a) == 2:
+	case *eg && len(a) == 1:
+		check(encodeGen(a[0]))
+	case *en && len(a) == 2:
+		check(encodeDir(a[0], a[1]))
+	case !*gen && !*qg && !*qd && !*ql && !*eg && !*en && *bench == 0 && len(a) == 2:
 		check(decodeDir(a[0], a[1]))
 	default:
 		flag.Usage()

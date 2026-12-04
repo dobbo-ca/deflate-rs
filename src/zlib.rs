@@ -397,3 +397,109 @@ impl<R: BufRead> Read for Reader<'_, R> {
         }
     }
 }
+
+/// Compresses what is written to it, and writes the zlib stream (RFC 1950) to `W`: the header,
+/// the DEFLATE stream of [`crate::Writer`] and the Adler-32. Equals Go `compress/zlib`'s `Writer`
+/// byte for byte, at the same level (without a preset dictionary). The header goes out with the
+/// first write, flush or finish. Call [`Writer::finish`] to write the end of the stream.
+pub struct Writer<W: io::Write> {
+    w: crate::Writer<W>,
+    level: i32,
+    adler: u32,
+    wrote_header: bool,
+    err: Option<io::ErrorKind>,
+}
+
+impl<W: io::Write> Writer<W> {
+    /// A writer at `level`: -2 to 9, as [`crate::Writer::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidLevel`] for another level.
+    pub fn new(w: W, level: i32) -> Result<Self, Error> {
+        Ok(Self {
+            w: crate::Writer::new(w, level)?,
+            level,
+            adler: 1,
+            wrote_header: false,
+            err: None,
+        })
+    }
+
+    /// Writes the header, once; a failure is final.
+    fn ready(&mut self) -> io::Result<()> {
+        if let Some(kind) = self.err {
+            return Err(kind.into());
+        }
+        if self.wrote_header {
+            return Ok(());
+        }
+        self.wrote_header = true;
+        // CINFO 7 (the 32 KiB window) and CM 8 (DEFLATE), then FLEVEL: 0 fastest, 1 fast, 2
+        // default, 3 best; no FDICT; FCHECK makes the 16 bits a multiple of 31.
+        let flevel: u8 = match self.level {
+            -2 | 0 | 1 => 0,
+            2..=5 => 1 << 6,
+            6 | -1 => 2 << 6,
+            _ => 3 << 6,
+        };
+        let mut h = [0x78, flevel];
+        let check = (31 - u16::from_be_bytes(h) % 31) as u8;
+        h[1] += check;
+        let r = self.w.get_mut().write_all(&h);
+        if let Err(e) = &r {
+            self.err = Some(e.kind());
+        }
+        r
+    }
+
+    /// The underlying writer: what has been written to it so far.
+    pub fn get_ref(&self) -> &W {
+        self.w.get_ref()
+    }
+
+    /// Writes the end of the stream (the Adler-32 follows the DEFLATE end) and returns the
+    /// underlying writer.
+    ///
+    /// # Errors
+    ///
+    /// The error of the underlying writer, if it failed at any time.
+    pub fn finish(mut self) -> io::Result<W> {
+        self.ready()?;
+        self.w.close()?;
+        let trailer = self.adler.to_be_bytes();
+        self.w.get_mut().write_all(&trailer)?;
+        Ok(self.w.into_inner())
+    }
+}
+
+impl<W: io::Write> io::Write for Writer<W> {
+    /// Compresses `buf`. It accepts all of it, or fails.
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.ready()?;
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let n = io::Write::write(&mut self.w, buf)?;
+        self.adler = adler32::sum(self.adler, buf);
+        Ok(n)
+    }
+
+    /// As [`crate::Writer`]'s flush: a sync marker, so that a reader can decode everything
+    /// written so far.
+    fn flush(&mut self) -> io::Result<()> {
+        self.ready()?;
+        io::Write::flush(&mut self.w)
+    }
+}
+
+/// Compresses `src` to a zlib stream at `level`, as [`Writer`].
+///
+/// # Errors
+///
+/// [`Error::InvalidLevel`] for a level other than -2 to 9.
+pub fn encode(src: &[u8], level: i32) -> Result<Vec<u8>, Error> {
+    let mut w = Writer::new(Vec::new(), level)?;
+    io::Write::write_all(&mut w, src)?;
+    Ok(w.finish()?)
+}
