@@ -25,7 +25,7 @@ jobs:
         with:
           context: .
           file: .github/ci/Dockerfile
-          target: bench
+          target: bench-slim
           load: true
           push: false
           tags: deflate-bench:local
