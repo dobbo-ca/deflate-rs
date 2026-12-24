@@ -80,10 +80,11 @@ RUN /out/oracle -gen tests/data/fixtures /inputs \
 # /go-res is a bind mount from go-run, not COPY: a COPY after `COPY . .` would run on every commit.
 # The mount is `rw` (the writes are thrown away after the RUN): BuildKit keys a read-only mount by a
 # hash of its content, but a rw mount by go-run's own cache key. The inputs are untarred into /tmp
-# and deleted in the same RUN, so the layer (and the cache export) stays empty.
+# in the same RUN; /tmp is a tmpfs there, so the layer (and the cache export) stays empty.
 FROM src AS parity
 # The scalar tier (no BMI2 loop, scalar Adler-32) runs the subset of parity-arm64.
 RUN --mount=type=cache,id=deflate-registry,target=/usr/local/cargo/registry --mount=type=cache,id=deflate-target,target=/src/target \
+    --mount=type=tmpfs,target=/tmp \
     --mount=type=bind,from=go-run,source=/go-res,target=/go-res,rw \
     mkdir /tmp/in /tmp/sub \
     && tar -xf /go-res/inputs.tar -C /tmp/in && tar -xf /go-res/sub.tar -C /tmp/sub \
@@ -91,8 +92,7 @@ RUN --mount=type=cache,id=deflate-registry,target=/usr/local/cargo/registry --mo
     && echo "$(ls /tmp/in | wc -l) inputs" \
     && sh tests/parity/compare.sh /go-res/manifest.txt /tmp/rust.txt 100000 \
     && DEFLATE_SIMD=scalar cargo run --locked --release --example oracle -- /tmp/sub /tmp/rust-scalar.txt \
-    && sh tests/parity/compare.sh /go-res/sub-manifest.txt /tmp/rust-scalar.txt 10000 \
-    && rm -rf /tmp/in /tmp/sub /tmp/rust.txt /tmp/rust-scalar.txt
+    && sh tests/parity/compare.sh /go-res/sub-manifest.txt /tmp/rust-scalar.txt 10000
 
 # aarch64 against Go: the parity-arm64 job builds this stage on a native arm64 runner (NEON adler32
 # and the aarch64 build of the decode loop), on the subset, once per SIMD tier; the manifest must
@@ -188,6 +188,15 @@ RUN --mount=type=cache,id=deflate-registry,target=/usr/local/cargo/registry --mo
     && cp target/v4/release/examples/bench /usr/local/bin/bench-v4 \
     && sh tests/parity/pgo.sh \
     && mkdir /large && oracle -qlarge tests/data/fixtures /large/large-mixed.zlib
+
+# What bench.yml loads and runs: only the files that tests/parity/bench.sh reads, so the toolchain
+# image is not exported. bench-pgo and bench-pgo-bolt may be missing; the globs still match.
+FROM debian:bookworm-slim AS bench-slim
+WORKDIR /src
+COPY --from=bench /usr/local/bin/oracle* /usr/local/bin/bench* /usr/local/bin/
+COPY --from=bench /large /large
+COPY tests/data/fixtures tests/data/fixtures
+COPY tests/parity/bench.sh tests/parity/
 
 # Profile (profile.yml): the bench example with line tables and the Go oracle, under valgrind's
 # callgrind, on the fixtures that tests/parity/profile.txt names (tests/parity/profile.sh).

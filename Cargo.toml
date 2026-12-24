@@ -11,3 +11,7 @@ publish = false
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
+# The tests decode whole streams; overflow checks and debug assertions stay on.
+[profile.dev]
+opt-level = 1
