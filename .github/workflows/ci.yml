@@ -1,14 +1,24 @@
 name: ci
-on: { pull_request: {}, push: { branches: [main] }, workflow_dispatch: {} }
+on:
+  pull_request: {}
+  push: { branches: [main] }
+  workflow_dispatch: {}
+  workflow_call:
+    inputs:
+      ref:
+        description: PR head to test (set by pr.yml)
+        type: string
+        required: true
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.event.issue.number || github.ref }}
   cancel-in-progress: true
 jobs:
   # The checks run inside .github/ci/Dockerfile with BuildKit (docker-container driver). The layers
   # are saved to the Actions cache, one scope per job. arm64 and parity-arm64 run on a native arm64
   # runner.
+  # /ci (pr.yml) runs every job on the PR head.
   # A PR needs `test` and `avx512-sde`; arm64, parity, parity-arm64 and miri run on main and on
   # workflow_dispatch. avx512-sde (no Docker) runs on every event.
   test:
@@ -16,7 +26,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { lfs: false }
+        with: { ref: '${{ inputs.ref }}', lfs: false, persist-credentials: false }
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
@@ -32,8 +42,9 @@ jobs:
           outputs: type=cacheonly
           cache-from: type=gha,scope=deflate-rs-test
           # Only main and dispatch runs export: a PR's cache is scoped to its ref, so no other PR
-          # could read it, and the export takes about two minutes.
-          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=deflate-rs-test' || '' }}
+          # could read it, a /ci run must not write main's cache, and the export takes about two
+          # minutes.
+          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'type=gha,mode=max,scope=deflate-rs-test' || '' }}
 
   # The AVX-512 VNNI kernels under Intel SDE, which emulates a Sapphire Rapids CPU (-spr): a hosted
   # runner can lack AVX-512, and then `test` runs only the AVX2 kernels. The unit tests hold the
@@ -48,7 +59,7 @@ jobs:
       SDE_SHA256: 94e97d623fec54385686e1e7ba65ebc9941748c05ee451423948334892bf2b50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { lfs: false, persist-credentials: false }
+        with: { ref: '${{ inputs.ref }}', lfs: false, persist-credentials: false }
       - name: Install Intel SDE
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/sde.tar.xz" "$SDE_URL"
@@ -85,7 +96,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { lfs: false }
+        with: { ref: '${{ inputs.ref }}', lfs: false, persist-credentials: false }
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
@@ -101,7 +112,7 @@ jobs:
           outputs: type=cacheonly
           cache-from: type=gha,scope=deflate-rs-encode-parity
           # As `test`: only main and dispatch runs export.
-          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=deflate-rs-encode-parity' || '' }}
+          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'type=gha,mode=max,scope=deflate-rs-encode-parity' || '' }}
 
   arm64:
     if: github.event_name != 'pull_request'
@@ -109,7 +120,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { lfs: false }
+        with: { ref: '${{ inputs.ref }}', lfs: false, persist-credentials: false }
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
@@ -124,7 +135,7 @@ jobs:
           push: false
           outputs: type=cacheonly
           cache-from: type=gha,scope=deflate-rs-arm64
-          cache-to: type=gha,mode=max,scope=deflate-rs-arm64
+          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'type=gha,mode=max,scope=deflate-rs-arm64' || '' }}
 
   parity:
     if: github.event_name != 'pull_request'
@@ -132,7 +143,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { lfs: false }
+        with: { ref: '${{ inputs.ref }}', lfs: false, persist-credentials: false }
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
@@ -148,7 +159,7 @@ jobs:
           outputs: type=cacheonly
           cache-from: type=gha,scope=deflate-rs-parity
           # mode=max: go-run's layers are small (the inputs as tars and two manifests of about 50 MB).
-          cache-to: type=gha,mode=max,scope=deflate-rs-parity
+          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'type=gha,mode=max,scope=deflate-rs-parity' || '' }}
 
   # The oracle example on a native arm64 runner, on a subset of the parity inputs, and its manifest
   # compared with Go's.
@@ -158,7 +169,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { lfs: false }
+        with: { ref: '${{ inputs.ref }}', lfs: false, persist-credentials: false }
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
@@ -174,7 +185,7 @@ jobs:
           outputs: type=cacheonly
           cache-from: type=gha,scope=deflate-rs-parity-arm64
           # mode=max: go-run's layers are small (see parity).
-          cache-to: type=gha,mode=max,scope=deflate-rs-parity-arm64
+          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'type=gha,mode=max,scope=deflate-rs-parity-arm64' || '' }}
 
   # The non-SIMD unsafe kernels under Miri (the `miri` stage of .github/ci/Dockerfile).
   miri:
@@ -183,7 +194,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { lfs: false }
+        with: { ref: '${{ inputs.ref }}', lfs: false, persist-credentials: false }
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
@@ -198,4 +209,4 @@ jobs:
           push: false
           outputs: type=cacheonly
           cache-from: type=gha,scope=deflate-rs-miri
-          cache-to: type=gha,mode=max,scope=deflate-rs-miri
+          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'type=gha,mode=max,scope=deflate-rs-miri' || '' }}
