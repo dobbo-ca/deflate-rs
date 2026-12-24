@@ -69,7 +69,7 @@ Go 47.6 ms, Rust `decode_parallel_into` on all CPUs 25.8 ms (0.54), Rust with `m
 ## Ryzen 7 9800X3D: the first unsafe fast loop
 
 
-`.github/workflows/bench.yml` (not a required check; on `workflow_dispatch` and push to `main`)
+`.github/workflows/bench.yml` (not a required check; on `workflow_dispatch`)
 runs `tests/parity/bench.sh`: Go and Rust decodes of the fixtures in one container, best of five runs
 per file and side, as two tables in the job summary. Both decoders are serial (this crate spawns
 no thread, and Go's decode has no goroutines), so the first table is Go at its default
