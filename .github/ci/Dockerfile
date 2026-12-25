@@ -1,7 +1,9 @@
 # CI image: every check runs in a stage of this file, built by BuildKit on the GitHub-hosted runner.
 # The crate has no dependencies, so there is no `cargo fetch` layer.
 # Every tool is installed in a stage before `COPY . .`, so a new commit does not install it again.
-FROM rust:1.99.1-bookworm AS toolchain
+FROM rust:1.100.1-bookworm AS toolchain
+# Docker Hub has no rust:1.101 image yet, so rustup installs the compiler.
+RUN rustup toolchain install 1.101.0 --profile minimal -c rustfmt,clippy && rustup default 1.101.0
 RUN rustup component add rustfmt clippy && rustup target add aarch64-unknown-linux-gnu
 WORKDIR /src
 
