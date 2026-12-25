@@ -105,20 +105,67 @@ pub fn undo_horizontal(
                 return Err(Error::Cancelled);
             }
             let end = (start + CANCEL_STEP).min(row.len());
-            if bytes_per_sample == 1 {
-                for i in start..end {
-                    row[i] = row[i].wrapping_add(row[i - p]);
+            // The usual pixel sizes keep the pixel to the left in registers.
+            match (bytes_per_sample, spp) {
+                (1, 1) => undo_run::<1>(&mut row[start - p..end]),
+                (1, 3) => undo_run::<3>(&mut row[start - p..end]),
+                (1, 4) => undo_run::<4>(&mut row[start - p..end]),
+                (2, 1) => undo_run16::<1>(&mut row[start - p..end]),
+                (2, 3) => undo_run16::<3>(&mut row[start - p..end]),
+                (2, 4) => undo_run16::<4>(&mut row[start - p..end]),
+                (1, _) => {
+                    for i in start..end {
+                        row[i] = row[i].wrapping_add(row[i - p]);
+                    }
                 }
-            } else {
-                for i in (start..end.min(row.len() - 1)).step_by(2) {
-                    let v = u16::from_le_bytes([row[i], row[i + 1]])
-                        .wrapping_add(u16::from_le_bytes([row[i - p], row[i - p + 1]]));
-                    row[i..i + 2].copy_from_slice(&v.to_le_bytes());
+                _ => {
+                    for i in (start..end.min(row.len() - 1)).step_by(2) {
+                        let v = u16::from_le_bytes([row[i], row[i + 1]])
+                            .wrapping_add(u16::from_le_bytes([row[i - p], row[i - p + 1]]));
+                        row[i..i + 2].copy_from_slice(&v.to_le_bytes());
+                    }
                 }
             }
         }
     }
     Ok(())
+}
+
+/// Predictor 2 on the 8-bit samples of `buf`, `P` a pixel, after its first pixel.
+fn undo_run<const P: usize>(buf: &mut [u8]) {
+    let Some((first, run)) = buf.split_first_chunk_mut::<P>() else {
+        return;
+    };
+    let mut left = *first;
+    let (pixels, rest) = run.as_chunks_mut::<P>();
+    for px in pixels {
+        for (l, v) in left.iter_mut().zip(px) {
+            *l = l.wrapping_add(*v);
+            *v = *l;
+        }
+    }
+    for (l, v) in left.iter().zip(rest) {
+        *v = l.wrapping_add(*v);
+    }
+}
+
+/// [`undo_run`] on little-endian 16-bit samples, `S` a pixel.
+fn undo_run16<const S: usize>(buf: &mut [u8]) {
+    let samples = buf.as_chunks_mut::<2>().0;
+    let Some((first, run)) = samples.split_first_chunk_mut::<S>() else {
+        return;
+    };
+    let mut left = first.map(u16::from_le_bytes);
+    let (pixels, rest) = run.as_chunks_mut::<S>();
+    for px in pixels {
+        for (l, v) in left.iter_mut().zip(px) {
+            *l = l.wrapping_add(u16::from_le_bytes(*v));
+            *v = l.to_le_bytes();
+        }
+    }
+    for (l, v) in left.iter().zip(rest) {
+        *v = l.wrapping_add(u16::from_le_bytes(*v)).to_le_bytes();
+    }
 }
 
 /// `w * h * a * b`, or an error on overflow.
@@ -187,14 +234,28 @@ fn expand_row(
                 let o = v ^ xor;
                 *px = [o, o, o, 0xff];
             }
+        } else if spp == 3 {
+            expand_colour::<3>(d, s, undo, &mut rgb);
         } else {
-            for (px, p) in d.as_chunks_mut::<4>().0.iter_mut().zip(s.chunks_exact(spp)) {
-                for (c, &x) in rgb.iter_mut().zip(p) {
-                    *c = if undo { c.wrapping_add(x) } else { x };
-                }
-                *px = [rgb[0], rgb[1], rgb[2], 0xff];
-            }
+            expand_colour::<4>(d, s, undo, &mut rgb);
         }
     }
     Ok(())
+}
+
+/// One run of RGB (`SPP` 3) or RGBA (4) pixels; `rgb` holds the sums so far.
+fn expand_colour<const SPP: usize>(d: &mut [u8], s: &[u8], undo: bool, rgb: &mut [u8; 3]) {
+    let mut left = *rgb;
+    for (px, p) in d
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(s.as_chunks::<SPP>().0)
+    {
+        for (c, &x) in left.iter_mut().zip(p) {
+            *c = if undo { c.wrapping_add(x) } else { x };
+        }
+        *px = [left[0], left[1], left[2], 0xff];
+    }
+    *rgb = left;
 }
