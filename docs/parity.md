@@ -231,10 +231,3 @@ runner. The jobs build the Dockerfile stages with BuildKit on GitHub-hosted runn
 SIMD tiers in CI: scalar, AVX2 (x86_64) and NEON (aarch64) natively; the AVX-512 VNNI kernels
 under Intel SDE (`avx512-sde`: the unit tests on `-spr` with `DEFLATE_SIMD=avx512`, which fails on
 a CPU without AVX-512), and natively when the hosted runner has AVX-512.
-
-## Real-file check
-
-`oracle -qdecode` (`tests/parity/go/oracle/quality.go`) and `examples/quality.rs` decode a
-directory of `<stem>.w<W>.c<C>.p<P>.zlib` inputs to PGM/PPM, Go and Rust. The two output
-directories must be byte-identical. `oracle -qgen` builds such inputs from TIFF files (for example
-the OpenSlide test data) and the fixtures. This is a manual check, not a CI job.
