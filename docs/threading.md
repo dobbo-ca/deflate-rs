@@ -68,8 +68,8 @@ Limits and costs:
 
 Measured (amd64, Ryzen 7 9800X3D, 16 CPUs): on the bench's 64 MiB stream of the fixtures' outputs (text,
 image, runs; zlib level 6) the parallel decode takes 24 ms where Go takes 47 ms and the serial
-decode 47 ms (0.52). On a 33 MB stream of real slide pixels (OpenSlide CMU-1 tiles, `oracle -qgen`) it
-takes 22 ms where the serial decode takes 17.5 ms: a span decodes into u16 symbols several
+decode 47 ms (0.52). In a past measurement on a 33 MB stream of real slide pixels (OpenSlide CMU-1
+tiles) it took 22 ms where the serial decode took 17.5 ms: a span decodes into u16 symbols several
 times slower than the serial loop on literal-heavy image data, and the u16 buffers add page
 faults. So use it for one large stream of text-like data; for tiles, decode the tiles in
 parallel instead (each tile serially). A faster span decoder is the open item.
