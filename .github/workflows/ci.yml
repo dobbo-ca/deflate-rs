@@ -1,7 +1,5 @@
 name: ci
 on:
-  pull_request: {}
-  push: { branches: [main] }
   workflow_dispatch: {}
   workflow_call:
     inputs:
@@ -18,9 +16,8 @@ jobs:
   # The checks run inside .github/ci/Dockerfile with BuildKit (docker-container driver). The layers
   # are saved to the Actions cache, one scope per job. arm64 and parity-arm64 run on a native arm64
   # runner.
-  # /ci (pr.yml) runs every job on the PR head.
-  # A PR needs `test` and `avx512-sde`; arm64, parity, parity-arm64 and miri run on main and on
-  # workflow_dispatch. avx512-sde (no Docker) runs on every event.
+  # Runs from /ci (pr.yml) on the PR head and on workflow_dispatch: every job, both ways.
+  # ci-cache.yml warms the caches on main.
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -41,10 +38,8 @@ jobs:
           push: false
           outputs: type=cacheonly
           cache-from: type=gha,scope=deflate-rs-test
-          # Only main and dispatch runs export: a PR's cache is scoped to its ref, so no other PR
-          # could read it, a /ci run must not write main's cache, and the export takes about two
-          # minutes.
-          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'type=gha,mode=max,scope=deflate-rs-test' || '' }}
+          # Only dispatch runs export: a /ci run must not write main's cache.
+          cache-to: ${{ github.event_name == 'workflow_dispatch' && 'type=gha,mode=max,scope=deflate-rs-test' || '' }}
 
   # The AVX-512 VNNI kernels under Intel SDE, which emulates a Sapphire Rapids CPU (-spr): a hosted
   # runner can lack AVX-512, and then `test` runs only the AVX2 kernels. The unit tests hold the
@@ -90,7 +85,6 @@ jobs:
 
   # The encoder against Go compress/flate and compress/zlib: the compressed bytes of every input at
   # every level (stage `encode-parity` of .github/ci/Dockerfile, docs/parity.md "The encoder").
-  # Runs on every event, a pull request too.
   encode-parity:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -111,11 +105,10 @@ jobs:
           push: false
           outputs: type=cacheonly
           cache-from: type=gha,scope=deflate-rs-encode-parity
-          # As `test`: only main and dispatch runs export.
-          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'type=gha,mode=max,scope=deflate-rs-encode-parity' || '' }}
+          # As `test`: only dispatch runs export.
+          cache-to: ${{ github.event_name == 'workflow_dispatch' && 'type=gha,mode=max,scope=deflate-rs-encode-parity' || '' }}
 
   arm64:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
@@ -135,10 +128,9 @@ jobs:
           push: false
           outputs: type=cacheonly
           cache-from: type=gha,scope=deflate-rs-arm64
-          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'type=gha,mode=max,scope=deflate-rs-arm64' || '' }}
+          cache-to: ${{ github.event_name == 'workflow_dispatch' && 'type=gha,mode=max,scope=deflate-rs-arm64' || '' }}
 
   parity:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -159,12 +151,11 @@ jobs:
           outputs: type=cacheonly
           cache-from: type=gha,scope=deflate-rs-parity
           # mode=max: go-run's layers are small (the inputs as tars and two manifests of about 50 MB).
-          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'type=gha,mode=max,scope=deflate-rs-parity' || '' }}
+          cache-to: ${{ github.event_name == 'workflow_dispatch' && 'type=gha,mode=max,scope=deflate-rs-parity' || '' }}
 
   # The oracle example on a native arm64 runner, on a subset of the parity inputs, and its manifest
   # compared with Go's.
   parity-arm64:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -185,11 +176,10 @@ jobs:
           outputs: type=cacheonly
           cache-from: type=gha,scope=deflate-rs-parity-arm64
           # mode=max: go-run's layers are small (see parity).
-          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'type=gha,mode=max,scope=deflate-rs-parity-arm64' || '' }}
+          cache-to: ${{ github.event_name == 'workflow_dispatch' && 'type=gha,mode=max,scope=deflate-rs-parity-arm64' || '' }}
 
   # The non-SIMD unsafe kernels under Miri (the `miri` stage of .github/ci/Dockerfile).
   miri:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -209,4 +199,4 @@ jobs:
           push: false
           outputs: type=cacheonly
           cache-from: type=gha,scope=deflate-rs-miri
-          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'type=gha,mode=max,scope=deflate-rs-miri' || '' }}
+          cache-to: ${{ github.event_name == 'workflow_dispatch' && 'type=gha,mode=max,scope=deflate-rs-miri' || '' }}
