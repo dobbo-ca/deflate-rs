@@ -98,7 +98,8 @@ fn ref_expand(src: &[u8], w: usize, h: usize, spp: usize, undo: bool, inv: bool)
     out
 }
 
-const WIDTHS: [usize; 14] = [0, 1, 2, 3, 4, 5, 15, 16, 17, 31, 33, 70, 801, 1024];
+// 20_001 pixels pass the 64 KiB cancel step of `expand_row`'s output.
+const WIDTHS: [usize; 15] = [0, 1, 2, 3, 4, 5, 15, 16, 17, 31, 33, 70, 801, 1024, 20_001];
 
 #[test]
 fn expand_rgba() {
@@ -174,7 +175,13 @@ fn ref_horizontal(buf: &[u8], w: usize, h: usize, spp: usize, bps: usize) -> Vec
 #[test]
 fn undo_horizontal() {
     let mut r = Rng::new(3);
-    for w in WIDTHS.iter().copied().filter(|&w| w < 100).chain([801]) {
+    // 70_001 pixels make rows longer than one cancel step, which is not a multiple of 3 samples.
+    for w in WIDTHS
+        .iter()
+        .copied()
+        .filter(|&w| w < 100)
+        .chain([801, 70_001])
+    {
         for h in 0..4 {
             for spp in 1..=5 {
                 for bps in [1, 2] {
