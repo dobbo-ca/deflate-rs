@@ -15,8 +15,7 @@ fn reference(adler: u32, p: &[u8]) -> u32 {
     ((s2 << 16) | s1) as u32
 }
 
-/// A runner without AVX2 would fuzz only scalar: fail instead. Hosted runners differ and some lack
-/// AVX-512 VNNI: there, put a warning on the run and fuzz the other kernels. Logs every kernel
+/// A runner without AVX2 or AVX-512 VNNI would fuzz fewer tiers: fail instead. Logs every kernel
 /// that is fuzzed, and the one `update` runs.
 #[cfg(target_arch = "x86_64")]
 fn check_tier() {
@@ -26,23 +25,19 @@ fn check_tier() {
             is_x86_feature_detected!("avx2"),
             "no AVX2: scalar tier only"
         );
-        if is_x86_feature_detected!("avx512f")
-            && is_x86_feature_detected!("avx512bw")
-            && is_x86_feature_detected!("avx512vl")
-            && is_x86_feature_detected!("avx512vnni")
-        {
-            assert!(
-                deflate::adler32::kernels()
-                    .iter()
-                    .any(|k| k.0 == "avx512_vnni"),
-                "kernels() lacks avx512_vnni"
-            );
-        } else {
-            // A GitHub Actions workflow command: the run shows it as a warning.
-            eprintln!(
-                "::warning::no AVX-512 VNNI on this CPU: its kernel is not fuzzed in this run"
-            );
-        }
+        assert!(
+            is_x86_feature_detected!("avx512f")
+                && is_x86_feature_detected!("avx512bw")
+                && is_x86_feature_detected!("avx512vl")
+                && is_x86_feature_detected!("avx512vnni"),
+            "no AVX-512 VNNI: its kernel would go unfuzzed"
+        );
+        assert!(
+            deflate::adler32::kernels()
+                .iter()
+                .any(|k| k.0 == "avx512_vnni"),
+            "kernels() lacks avx512_vnni"
+        );
         log_tiers();
     });
 }
