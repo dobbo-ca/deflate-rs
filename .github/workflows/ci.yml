@@ -82,6 +82,15 @@ jobs:
           cat "$log"
           # The failure must be the assert, not some other error.
           grep -q 'DEFLATE_SIMD=avx512, but' "$log"
+      # The scheduled fuzz run lands on such runners too: the adler32 fuzz harness must run there
+      # (one empty input, built without coverage or ASan).
+      - name: adler32 fuzz harness runs without AVX-512 (-hsw)
+        env:
+          RUSTFLAGS: --cfg fuzzing
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ runner.temp }}/sde/sde64 -hsw --
+        run: |
+          : > "$RUNNER_TEMP/empty"
+          cargo run --locked --release --manifest-path tests/fuzz/Cargo.toml --bin adler32 -- "$RUNNER_TEMP/empty"
 
   # The encoder against Go compress/flate and compress/zlib: the compressed bytes of every input at
   # every level (stage `encode-parity` of .github/ci/Dockerfile, docs/parity.md "The encoder").
