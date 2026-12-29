@@ -14,7 +14,11 @@ must give no error). `adler32` is the differential target for the SIMD sum kerne
 CPU has (`deflate::adler32::kernels()`: AVX2 and VNNI on x86_64, NEON on aarch64) against the
 definition, from any alignment and initial value; it fails on an x86_64 CPU without AVX2, and logs
 the kernels it fuzzes. On x86_64 it also fails without AVX-512 VNNI, so that kernel is never
-silently unfuzzed. `kernels` is the differential target of the unsafe kernels: the decode loop
+silently unfuzzed. Some hosted runners lack it: there `fuzz.yml` runs this target under Intel SDE
+(`-spr`, which emulates it). That run is slower, has no LeakSanitizer (it hangs under SDE) and runs
+with `-timeout=0` (libFuzzer's timer signal can corrupt a `memcpy` under SDE `-spr`, which reads as
+"overwrites its const input").
+`kernels` is the differential target of the unsafe kernels: the decode loop
 against the careful path alone (with a prefix in `out`), and every fused copy + Adler-32 kernel
 this CPU has (`deflate::adler32::copy_sum_tiers()`) against a plain copy and the definition.
 `decode`, `zlib_decode`, `decode_limit` and `reader` take `max_output` and `max_alloc` from the

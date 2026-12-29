@@ -61,14 +61,33 @@ jobs:
           path: corpus
           key: fuzz-corpus-${{ matrix.target }}-${{ matrix.simd }}-${{ github.run_id }}
           restore-keys: fuzz-corpus-${{ matrix.target }}-${{ matrix.simd }}-
+      # The adler32 target fails on a CPU without AVX-512 VNNI, and some hosted runners lack it.
+      # There it runs under Intel SDE, which emulates one (-spr). The same pin as ci.yml `avx512-sde`.
+      - name: Intel SDE, if this runner lacks AVX-512 VNNI
+        if: matrix.target == 'adler32'
+        env:
+          SDE_URL: https://downloadmirror.intel.com/924984/sde-external-10.13.1-2026-07-28-lin.tar.xz
+          SDE_SHA256: 94e97d623fec54385686e1e7ba65ebc9941748c05ee451423948334892bf2b50
+        run: |
+          grep -qw avx512_vnni /proc/cpuinfo && exit 0
+          echo "::notice::no AVX-512 VNNI on this runner: fuzzing under Intel SDE"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/sde.tar.xz" "$SDE_URL"
+          echo "$SDE_SHA256  $RUNNER_TEMP/sde.tar.xz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/sde"
+          tar -xJf "$RUNNER_TEMP/sde.tar.xz" -C "$RUNNER_TEMP/sde" --strip-components=1
+          # Pin (under SDE) attaches to the fuzz process with ptrace.
+          sudo sysctl -w kernel.yama.ptrace_scope=0
       # docker create + start, not a RUN layer: a BuildKit cache hit would skip the fuzzing.
       # Seeds: the deflate-go testdata/fuzz entries (tests/fuzz/seeds) and the fixtures; new inputs go to
       # the first corpus dir. -malloc_limit_mb is the backstop; the targets also assert that the
       # output buffer stays within max_alloc.
+      # /sde is empty unless the step above filled it. Under SDE, LeakSanitizer hangs, so it is off, and
+      # -timeout is 0: under -spr its SIGALRM timer can corrupt a memcpy (a false "overwrites its const
+      # input" crash). There the job timeout catches a hang.
       - run: |
           mkdir -p corpus/${{ matrix.target }}
-          docker create --name fuzz -e MAX_TOTAL_TIME -e TARGET=${{ matrix.target }} -e DEFLATE_SIMD=${{ matrix.simd == 'scalar' && 'scalar' || 'auto' }} deflate-fuzz:local \
-            sh -c 'cargo +nightly fuzz run --fuzz-dir tests/fuzz $TARGET tests/fuzz/corpus/$TARGET tests/fuzz/seeds tests/data/fixtures -- -max_total_time=$MAX_TOTAL_TIME -timeout=20 -rss_limit_mb=2048 -malloc_limit_mb=512'
+          docker create --name fuzz -v "$RUNNER_TEMP/sde:/sde:ro" -e MAX_TOTAL_TIME -e TARGET=${{ matrix.target }} -e DEFLATE_SIMD=${{ matrix.simd == 'scalar' && 'scalar' || 'auto' }} deflate-fuzz:local \
+            sh -c 'if [ -x /sde/sde64 ]; then export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="/sde/sde64 -spr --" ASAN_OPTIONS=detect_leaks=0 TIMEOUT=0; fi; cargo +nightly fuzz run --fuzz-dir tests/fuzz $TARGET tests/fuzz/corpus/$TARGET tests/fuzz/seeds tests/data/fixtures -- -max_total_time=$MAX_TOTAL_TIME -timeout=${TIMEOUT:-20} -rss_limit_mb=2048 -malloc_limit_mb=512'
           docker cp corpus fuzz:/src/tests/fuzz/
           docker start -a fuzz
       - if: failure()
