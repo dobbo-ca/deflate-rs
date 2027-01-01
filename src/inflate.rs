@@ -56,14 +56,23 @@ pub(crate) struct Bits<R> {
     nb: u32,
     /// Bytes consumed from `r`.
     pub roffset: u64,
+    /// Bytes `r` still has in its buffer: while there are any, `fill_buf` does not read.
+    left: usize,
 }
 
 impl<R: BufRead> Bits<R> {
+    /// Consumes `n` of the `len` bytes the last `fill_buf` returned.
+    fn consume(&mut self, len: usize, n: usize) {
+        self.r.consume(n);
+        self.roffset += n as u64;
+        self.left = len - n;
+    }
+
     fn next_byte(&mut self) -> Result<u8, Error> {
         let buf = self.r.fill_buf()?;
         let c = *buf.first().ok_or(Error::UnexpectedEof)?;
-        self.r.consume(1);
-        self.roffset += 1;
+        let len = buf.len();
+        self.consume(len, 1);
         Ok(c)
     }
 
@@ -416,6 +425,7 @@ impl<'a, R: BufRead> Inflate<'a, R> {
                 b: 0,
                 nb: 0,
                 roffset: 0,
+                left: 0,
             },
             out: Out {
                 buf: Vec::new(),
@@ -502,19 +512,20 @@ impl<'a, R: BufRead> Inflate<'a, R> {
         // The header from the input buffer with a 64-bit bit buffer when the buffer holds the
         // longest one (`HEADER_MAX` bytes), else (or on any error) the careful read below, one
         // byte at a time. Both leave the same state (header.rs).
-        let fast = match bits.r.fill_buf() {
-            Ok(buf) if self.use_fast && buf.len() >= HEADER_MAX => {
-                let mut s = SliceBits::new(buf, u64::from(bits.b), bits.nb);
-                read_dynamic(&mut s, &mut d.codebits, &mut d.lens)
-                    .and_then(|r| Some((r, s.handoff()?, (s.pulled - u64::from(bits.nb)) / 8)))
-            }
-            _ => None,
+        // The header always needs another byte, so an input error is this block's error.
+        let buf = bits.r.fill_buf()?;
+        let len = buf.len();
+        let fast = if self.use_fast && len >= HEADER_MAX {
+            let mut s = SliceBits::new(buf, u64::from(bits.b), bits.nb);
+            read_dynamic(&mut s, &mut d.codebits, &mut d.lens)
+                .and_then(|r| Some((r, s.handoff()?, (s.pulled - u64::from(bits.nb)) / 8)))
+        } else {
+            None
         };
         let (nlit, ndist) = if let Some((r, (b, nb), pulled)) = fast {
             bits.b = b;
             bits.nb = nb;
-            bits.r.consume(pulled as usize);
-            bits.roffset += pulled;
+            bits.consume(len, pulled as usize);
             r
         } else {
             careful_header(bits, d)?
@@ -565,8 +576,10 @@ impl<'a, R: BufRead> Inflate<'a, R> {
                 next_check = out.buf.len() + CANCEL_STEP;
             }
             if !resume {
-                if self.use_fast {
-                    fast_run(bits, out, ft);
+                // Only if it will not read, or the next symbol needs a byte: the held bits may end
+                // the stream, and then a read could block, or fail a stream that is whole.
+                if self.use_fast && (bits.left > 0 || bits.nb < ll_min) {
+                    fast_run(bits, out, ft)?;
                     if out.full() {
                         self.step = Step::Huffman;
                         return Err(Halt::Pause);
@@ -621,16 +634,14 @@ impl<'a, R: BufRead> Inflate<'a, R> {
         // LEN and NLEN: all four bytes at once when they are there (a short input reads, and
         // fails, byte by byte).
         let mut h = [0u8; 4];
-        match bits.r.fill_buf() {
-            Ok(buf) if buf.len() >= 4 => {
-                h.copy_from_slice(&buf[..4]);
-                bits.r.consume(4);
-                bits.roffset += 4;
-            }
-            _ => {
-                for x in &mut h {
-                    *x = bits.next_byte()?;
-                }
+        let buf = bits.r.fill_buf().map_err(Error::from)?;
+        let len = buf.len();
+        if len >= 4 {
+            h.copy_from_slice(&buf[..4]);
+            bits.consume(len, 4);
+        } else {
+            for x in &mut h {
+                *x = bits.next_byte()?;
             }
         }
         let n = usize::from(h[0]) | (usize::from(h[1]) << 8);
@@ -682,6 +693,7 @@ impl<'a, R: BufRead> Inflate<'a, R> {
             let mut left = n;
             while left > 0 {
                 let buf = bits.r.fill_buf().map_err(Error::from)?;
+                let len = buf.len();
                 if buf.is_empty() {
                     return Err(Error::UnexpectedEof.into());
                 }
@@ -692,8 +704,7 @@ impl<'a, R: BufRead> Inflate<'a, R> {
                 } else {
                     out.buf.extend_from_slice(&buf[..k]);
                 }
-                bits.r.consume(k);
-                bits.roffset += k as u64;
+                bits.consume(len, k);
                 left -= k;
             }
             self.copy_len -= n;
@@ -981,13 +992,14 @@ pub fn decode_careful_into(
 }
 
 /// Runs the fast loop at a symbol boundary of a Huffman block, and restores the careful path's
-/// `b`, `nb` and read position from where the loop stopped (deflate-go `fastRun`).
-fn fast_run<R: BufRead>(bits: &mut Bits<R>, out: &mut Out, t: &fast::Tables) {
+/// `b`, `nb` and read position from where the loop stopped (deflate-go `fastRun`). It asks the
+/// input for bytes and returns its error, so call it only as `huffman_block` does.
+fn fast_run<R: BufRead>(bits: &mut Bits<R>, out: &mut Out, t: &fast::Tables) -> Result<(), Error> {
     let len = out.buf.len();
     // Where the loop may start a pass: all it can write in one fits below the limits, a cancel
     // check comes every `CANCEL_STEP` bytes, and a fused Adler-32 sums every `SUM_STEP`.
     let Some(cap) = out.stop_at.min(out.max_len).checked_sub(fast::MAX_STEP) else {
-        return;
+        return Ok(());
     };
     let step = if out.adler.is_some() {
         SUM_STEP
@@ -996,11 +1008,12 @@ fn fast_run<R: BufRead>(bits: &mut Bits<R>, out: &mut Out, t: &fast::Tables) {
     };
     let cap = cap.min(len.saturating_add(step));
     if cap < len {
-        return;
+        return Ok(());
     }
-    let Ok(inp) = bits.r.fill_buf() else { return };
-    if inp.len() <= fast::IN_MARGIN {
-        return;
+    let inp = bits.r.fill_buf()?;
+    let avail = inp.len();
+    if avail <= fast::IN_MARGIN {
+        return Ok(());
     }
     // The loop writes into the spare capacity, `OUT_MARGIN` past where it may start a pass. A
     // limit is the careful path's error to report, so a refused reserve only shortens or skips
@@ -1009,7 +1022,7 @@ fn fast_run<R: BufRead>(bits: &mut Bits<R>, out: &mut Out, t: &fast::Tables) {
         let _ = out.reserve(FAST_ROOM + fast::OUT_MARGIN);
     }
     let Some(room) = (out.buf.capacity() - len).checked_sub(fast::OUT_MARGIN) else {
-        return;
+        return Ok(());
     };
     let mut s = fast::State {
         ip: 0,
@@ -1031,7 +1044,7 @@ fn fast_run<R: BufRead>(bits: &mut Bits<R>, out: &mut Out, t: &fast::Tables) {
     let nb = pulled * 8 - pos;
     bits.b = (s.bitbuf & ((1u64 << nb) - 1)) as u32;
     bits.nb = nb as u32;
-    bits.roffset += pulled as u64;
-    bits.r.consume(pulled as usize);
+    bits.consume(avail, pulled as usize);
     out.sum_to();
+    Ok(())
 }
