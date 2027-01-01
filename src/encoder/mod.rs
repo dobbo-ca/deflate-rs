@@ -746,7 +746,7 @@ impl<W: Write> Writer<W> {
     ///
     /// # Errors
     ///
-    /// The error of the underlying writer, if it failed at any time.
+    /// The error of the underlying writer, if any write to it failed.
     pub fn finish(mut self) -> io::Result<W> {
         self.close()?;
         Ok(self.d.w.writer)
@@ -775,9 +775,12 @@ impl<W: Write> Write for Writer<W> {
     }
 
     /// Writes the pending data and a sync marker of at least 4 bytes, so that a reader can
-    /// decode everything written so far: Go's `Flush`, zlib's `Z_SYNC_FLUSH`.
+    /// decode everything written so far: Go's `Flush`, zlib's `Z_SYNC_FLUSH`. Then it flushes the
+    /// underlying writer, which Go does not. An error of that last step is returned but is not
+    /// final, as no write failed: a later flush can succeed.
     fn flush(&mut self) -> io::Result<()> {
-        self.d.sync_flush().map_err(io::Error::from)
+        self.d.sync_flush().map_err(io::Error::from)?;
+        self.get_mut().flush()
     }
 }
 

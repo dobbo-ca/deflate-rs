@@ -30,7 +30,8 @@ crate does not.
 Ported from Go `compress/flate` and `compress/zlib` (go1.27.4), levels -2 to 9, byte for byte. Not
 the same: `Writer::new` returns `Error::InvalidLevel` for a bad level (Go: an error from
 `NewWriter`); there is no `Limits` and no cancel flag; `Write::flush` is Go's `Flush` (a sync
-flush, so a reader can decode what was written so far). Not ported: preset dictionaries
+flush, so a reader can decode what was written so far), then a flush of the underlying writer,
+which Go leaves to the caller. Not ported: preset dictionaries
 (`NewWriterDict`, `Reset`) and gzip (the crate has no crc32).
 
 ## Not ported

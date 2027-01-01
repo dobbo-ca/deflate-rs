@@ -468,7 +468,7 @@ impl<W: io::Write> Writer<W> {
     ///
     /// # Errors
     ///
-    /// The error of the underlying writer, if it failed at any time.
+    /// The error of the underlying writer, if any write to it failed.
     pub fn finish(mut self) -> io::Result<W> {
         self.ready()?;
         self.w.close()?;
@@ -491,7 +491,7 @@ impl<W: io::Write> io::Write for Writer<W> {
     }
 
     /// As [`crate::Writer`]'s flush: a sync marker, so that a reader can decode everything
-    /// written so far.
+    /// written so far, then a flush of the underlying writer.
     fn flush(&mut self) -> io::Result<()> {
         self.ready()?;
         io::Write::flush(&mut self.w)
