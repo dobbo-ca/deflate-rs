@@ -576,9 +576,12 @@ impl<'a, R: BufRead> Inflate<'a, R> {
                 next_check = out.buf.len() + CANCEL_STEP;
             }
             if !resume {
-                // Only if it will not read, or the next symbol needs a byte: the held bits may end
-                // the stream, and then a read could block, or fail a stream that is whole.
-                if self.use_fast && (bits.left > 0 || bits.nb < ll_min) {
+                // Only if the buffer holds enough for a pass, or is empty and the next symbol
+                // needs a byte. Else an empty buffer would read, though the held bits may end the
+                // stream, and then a read could block, or fail a stream that is whole.
+                if self.use_fast
+                    && (bits.left > fast::IN_MARGIN || (bits.left == 0 && bits.nb < ll_min))
+                {
                     fast_run(bits, out, ft)?;
                     if out.full() {
                         self.step = Step::Huffman;

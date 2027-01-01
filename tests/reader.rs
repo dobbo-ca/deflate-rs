@@ -569,3 +569,35 @@ fn does_not_read_the_input_past_the_end() {
     assert_eq!(got.as_deref(), Ok(&data[..]));
     assert_eq!(input.at, Some(0), "a read after the last byte");
 }
+
+/// Counts the `fill_buf` calls on its input.
+struct CountsFills<R>(R, usize);
+
+impl<R: Read> Read for CountsFills<R> {
+    fn read(&mut self, p: &mut [u8]) -> io::Result<usize> {
+        self.0.read(p)
+    }
+}
+
+impl<R: BufRead> BufRead for CountsFills<R> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        self.1 += 1;
+        self.0.fill_buf()
+    }
+
+    fn consume(&mut self, n: usize) {
+        self.0.consume(n);
+    }
+}
+
+/// The fast loop needs more input than the end of a small buffer holds: it is not tried again for
+/// each of the symbols there (eight per byte in this stream).
+#[test]
+fn small_input_buffers_are_not_asked_once_per_symbol() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/fixtures");
+    let s = std::fs::read(format!("{dir}/strategy-huffman-zeros.raw.deflate")).unwrap();
+    let mut input = CountsFills(BufReader::with_capacity(64, &s[..]), 0);
+    let r = deflate::Reader::new(&mut input, &Limits::default(), &NO_CANCEL);
+    assert!(read_all(r, 4096).is_ok());
+    assert!(input.1 <= s.len(), "{} calls, {} bytes", input.1, s.len());
+}
