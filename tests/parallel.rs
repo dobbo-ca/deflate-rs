@@ -5,6 +5,8 @@
 mod common;
 use common::*;
 use deflate::{Error, Limits, decode_parallel_chunked_into, zlib};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// The serial and the parallel decode of `src` (zlib if `z`) after `pre`: equal.
 fn both(src: &[u8], z: bool, pre: &[u8], l: &Limits, threads: usize, chunk: usize, what: &str) {
@@ -122,7 +124,7 @@ fn one_thread_is_serial() {
 
 #[test]
 fn cancel_is_reported() {
-    let stop = std::sync::atomic::AtomicBool::new(true);
+    let stop = AtomicBool::new(true);
     let (_, _, s) = streams()
         .into_iter()
         .find(|(n, z, _)| n.contains("flush-full") && !z)
@@ -132,37 +134,55 @@ fn cancel_is_reported() {
     assert_eq!(r, Err(Error::Cancelled));
 }
 
+/// Sets `STOP` when the block at address `GROWS` is reallocated: a cancel that comes exactly when
+/// that `Vec` gets its first new bytes.
+struct CancelOnGrowth;
+
+static GROWS: AtomicUsize = AtomicUsize::new(0);
+static STOP: AtomicBool = AtomicBool::new(false);
+
+// SAFETY: every method forwards to `System` with the caller's arguments; it only sets a flag.
+unsafe impl GlobalAlloc for CancelOnGrowth {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        // SAFETY: the caller upholds `alloc`'s contract, which `System` shares.
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        // SAFETY: `p` came from this allocator, so from `System`, with layout `l`.
+        unsafe { System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        if p.addr() == GROWS.load(Ordering::Relaxed) {
+            STOP.store(true, Ordering::Relaxed);
+        }
+        // SAFETY: as `dealloc`, and the caller upholds `realloc`'s contract.
+        unsafe { System.realloc(p, l, n) }
+    }
+}
+
+#[global_allocator]
+static A: CancelOnGrowth = CancelOnGrowth;
+
 /// A cancel in the middle of the decode leaves `out` as it was, also when the decode is serial
 /// (one thread, or no block start to split at).
 #[test]
 fn cancel_leaves_no_new_bytes() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    // "abc", then empty stored blocks: milliseconds of blocks with no output, without an end.
+    // "abc", then empty stored blocks without an end.
     let mut s = vec![0, 3, 0, !3, 0xff, b'a', b'b', b'c'];
-    s.extend([0, 0, 0, 0xff, 0xff].repeat(4 << 20));
+    s.extend([0, 0, 0, 0xff, 0xff].repeat(1000));
     let z = [&[0x78, 0x9c], &s[..]].concat();
+    let l = Limits::default();
     for (threads, zlib) in [(1, false), (8, false), (1, true), (8, true)] {
         let mut out = b"pre".to_vec();
-        let r = loop {
-            out.truncate(3);
-            let stop = AtomicBool::new(false);
-            let r = std::thread::scope(|sc| {
-                sc.spawn(|| {
-                    std::thread::sleep(std::time::Duration::from_millis(2));
-                    stop.store(true, Ordering::Relaxed);
-                });
-                let l = Limits::default();
-                if zlib {
-                    zlib::decode_parallel_into(&z, &mut out, &l, threads, &stop)
-                } else {
-                    deflate::decode_parallel_into(&s, &mut out, &l, threads, &stop)
-                }
-            });
-            // Else the flag came after the decode: again.
-            if r != Err(Error::UnexpectedEof) {
-                break r;
-            }
+        STOP.store(false, Ordering::Relaxed);
+        GROWS.store(out.as_ptr().addr(), Ordering::Relaxed);
+        let r = if zlib {
+            zlib::decode_parallel_chunked_into(&z, &mut out, &l, threads, 64, &STOP)
+        } else {
+            decode_parallel_chunked_into(&s, &mut out, &l, threads, 64, &STOP)
         };
+        GROWS.store(0, Ordering::Relaxed);
+        // Cancelled only if `out` grew: nothing else sets the flag.
         assert_eq!(r, Err(Error::Cancelled));
         assert!(
             out == b"pre",
