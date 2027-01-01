@@ -288,3 +288,24 @@ fn a_failing_writer_fails_the_stream() {
         assert!(wrote.is_err() || w.finish().is_err(), "zlib, level {level}");
     }
 }
+
+/// `flush` reaches the destination of a writer that buffers, so its reader can decode everything
+/// written so far, and returns an error that only that flush reports.
+#[test]
+fn flush_flushes_the_inner_writer() {
+    let src = data(0, 1000);
+    let mut w = Writer::new(io::BufWriter::new(Vec::new()), 6).unwrap();
+    w.write_all(&src).unwrap();
+    w.flush().unwrap();
+    let sent = w.get_ref().get_ref().len();
+    let mut w = zlib::Writer::new(io::BufWriter::new(Vec::new()), 6).unwrap();
+    w.write_all(&src).unwrap();
+    w.flush().unwrap();
+    let zsent = w.get_ref().get_ref().len();
+    assert!(sent > 0 && zsent > 0, "sent {sent}, zlib {zsent} bytes");
+
+    let full: &mut [u8] = &mut [];
+    let mut w = Writer::new(io::BufWriter::new(full), 6).unwrap();
+    w.write_all(&src).unwrap();
+    assert!(w.flush().is_err());
+}

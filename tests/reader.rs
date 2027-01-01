@@ -509,3 +509,95 @@ fn reused_buffer_does_not_reallocate() {
     let buf = r.into_buffer();
     assert_eq!((buf.capacity(), buf.as_ptr()), (cap, ptr));
 }
+
+/// Serves `b`, but fails once after `at` bytes: a socket reports a reset once, then ends.
+struct FailsOnce<'a> {
+    b: &'a [u8],
+    at: Option<usize>,
+}
+
+impl Read for FailsOnce<'_> {
+    fn read(&mut self, p: &mut [u8]) -> io::Result<usize> {
+        if self.at == Some(0) {
+            self.at = None;
+            return Err(io::ErrorKind::ConnectionReset.into());
+        }
+        let n = p.len().min(self.b.len()).min(self.at.unwrap_or(usize::MAX));
+        p[..n].copy_from_slice(&self.b[..n]);
+        self.b = &self.b[n..];
+        self.at = self.at.map(|at| at - n);
+        Ok(n)
+    }
+}
+
+/// An error the input reports only once is the reader's error, wherever it comes: in a stored or
+/// dynamic block's header (byte 1) or between two symbols.
+#[test]
+fn an_input_error_reported_once_is_not_lost() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/fixtures");
+    let l = Limits::default();
+    let mut lost = Vec::new();
+    for name in ["level6-text", "level0-random"] {
+        let z = std::fs::read(format!("{dir}/{name}.zlib")).unwrap();
+        let s = zlib_body(&z);
+        for at in (0..8).chain(1000..1008) {
+            let r = BufReader::new(FailsOnce { b: s, at: Some(at) });
+            let (_, e) = read_partial(deflate::Reader::new(r, &l, &NO_CANCEL));
+            if e != Some(Error::Io(io::ErrorKind::ConnectionReset)) {
+                lost.push((name, at, e));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "lost: {lost:?}");
+}
+
+/// A stream whose last byte also ends the last literal: the reader has all its bits, so it must
+/// not ask the input for more (on an open socket that read blocks; Go's reader does not do it).
+#[test]
+fn does_not_read_the_input_past_the_end() {
+    let data = [200; 6]; // 3 + 6 * 9 + 7 bits: 8 bytes, the last 7 bits are the end of block
+    let s = one(|w| {
+        w.fixed(true, &lits(&data));
+    });
+    assert_eq!(s.len(), 8);
+    let mut input = FailsOnce {
+        b: &s,
+        at: Some(s.len()),
+    };
+    let r = BufReader::new(&mut input);
+    let got = read_all(deflate::Reader::new(r, &Limits::default(), &NO_CANCEL), 64);
+    assert_eq!(got.as_deref(), Ok(&data[..]));
+    assert_eq!(input.at, Some(0), "a read after the last byte");
+}
+
+/// Counts the `fill_buf` calls on its input.
+struct CountsFills<R>(R, usize);
+
+impl<R: Read> Read for CountsFills<R> {
+    fn read(&mut self, p: &mut [u8]) -> io::Result<usize> {
+        self.0.read(p)
+    }
+}
+
+impl<R: BufRead> BufRead for CountsFills<R> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        self.1 += 1;
+        self.0.fill_buf()
+    }
+
+    fn consume(&mut self, n: usize) {
+        self.0.consume(n);
+    }
+}
+
+/// The fast loop needs more input than the end of a small buffer holds: it is not tried again for
+/// each of the symbols there (eight per byte in this stream).
+#[test]
+fn small_input_buffers_are_not_asked_once_per_symbol() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/fixtures");
+    let s = std::fs::read(format!("{dir}/strategy-huffman-zeros.raw.deflate")).unwrap();
+    let mut input = CountsFills(BufReader::with_capacity(64, &s[..]), 0);
+    let r = deflate::Reader::new(&mut input, &Limits::default(), &NO_CANCEL);
+    assert!(read_all(r, 4096).is_ok());
+    assert!(input.1 <= s.len(), "{} calls, {} bytes", input.1, s.len());
+}
