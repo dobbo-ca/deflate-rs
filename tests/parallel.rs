@@ -131,3 +131,43 @@ fn cancel_is_reported() {
     let r = decode_parallel_chunked_into(&s, &mut out, &Limits::default(), 4, 512, &stop);
     assert_eq!(r, Err(Error::Cancelled));
 }
+
+/// A cancel in the middle of the decode leaves `out` as it was, also when the decode is serial
+/// (one thread, or no block start to split at).
+#[test]
+fn cancel_leaves_no_new_bytes() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    // "abc", then empty stored blocks: milliseconds of blocks with no output, without an end.
+    let mut s = vec![0, 3, 0, !3, 0xff, b'a', b'b', b'c'];
+    s.extend([0, 0, 0, 0xff, 0xff].repeat(4 << 20));
+    let z = [&[0x78, 0x9c], &s[..]].concat();
+    for (threads, zlib) in [(1, false), (8, false), (1, true), (8, true)] {
+        let mut out = b"pre".to_vec();
+        let r = loop {
+            out.truncate(3);
+            let stop = AtomicBool::new(false);
+            let r = std::thread::scope(|sc| {
+                sc.spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                    stop.store(true, Ordering::Relaxed);
+                });
+                let l = Limits::default();
+                if zlib {
+                    zlib::decode_parallel_into(&z, &mut out, &l, threads, &stop)
+                } else {
+                    deflate::decode_parallel_into(&s, &mut out, &l, threads, &stop)
+                }
+            });
+            // Else the flag came after the decode: again.
+            if r != Err(Error::UnexpectedEof) {
+                break r;
+            }
+        };
+        assert_eq!(r, Err(Error::Cancelled));
+        assert!(
+            out == b"pre",
+            "threads {threads} zlib {zlib}: {} new bytes",
+            out.len() - 3
+        );
+    }
+}

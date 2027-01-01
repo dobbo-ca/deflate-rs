@@ -910,7 +910,12 @@ pub fn decode_parallel_chunked_into(
     if threads >= 2 && crate::parallel::decode(src, out, limits, threads, cancel)?.is_some() {
         return Ok(());
     }
-    decode_into(src, out, limits, cancel)
+    let base = out.len();
+    let r = decode_into(src, out, limits, cancel);
+    if r == Err(Error::Cancelled) {
+        out.truncate(base);
+    }
+    r
 }
 
 /// Inflates at most `n` bytes of `src`, stopping where `io.LimitReader(n)` over Go's

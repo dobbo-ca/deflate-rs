@@ -114,7 +114,12 @@ pub fn decode_parallel_chunked_into(
             out.truncate(base);
         }
     }
-    decode_into(src, out, limits, cancel)
+    let base = out.len();
+    let r = decode_into(src, out, limits, cancel);
+    if r == Err(Error::Cancelled) {
+        out.truncate(base);
+    }
+    r
 }
 
 /// Inflates at most `n` bytes of the zlib stream `src`: as `io.LimitReader(n)` over Go's
